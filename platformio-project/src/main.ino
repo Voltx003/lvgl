@@ -5,6 +5,7 @@
 #include <lvgl.h>
 #include <TFT_eSPI.h>
 #include <XPT2046_Touchscreen.h>
+#include "ui.h"
 
 const char* ssid = "ssid";
 const char* password = "password";
@@ -26,19 +27,16 @@ bool change_action = 0;
 SPIClass touchscreenSPI = SPIClass(VSPI);
 XPT2046_Touchscreen touchscreen(XPT2046_CS, XPT2046_IRQ);
 
-#define SCREEN_WIDTH 320
-#define SCREEN_HEIGHT 240
-
-/// DEFINE GLOBAL OBJECTS
-lv_obj_t * scr;
-lv_obj_t * output_scr;
-lv_obj_t * output_tb;
-///
+#define SCREEN_WIDTH 240
+#define SCREEN_HEIGHT 320
 
 int x, y, z;
 
 #define DRAW_BUF_SIZE (SCREEN_WIDTH * SCREEN_HEIGHT / 10 * (LV_COLOR_DEPTH / 8))
 uint32_t draw_buf[DRAW_BUF_SIZE / 4];
+
+// Forward declaration
+void send_get(String qinput);
 
 void log_print(lv_log_level_t level, const char * buf) {
   LV_UNUSED(level);
@@ -47,6 +45,8 @@ void log_print(lv_log_level_t level, const char * buf) {
 void touchscreen_read(lv_indev_t * indev, lv_indev_data_t * data) {
   if(touchscreen.tirqTouched() && touchscreen.touched()) {
     TS_Point p = touchscreen.getPoint();
+    // Map for Portrait (240x320). Calibration might need adjustment.
+    // Assuming XPT2046 rotation 0 aligns roughly with screen rotation 0
     x = map(p.x, 200, 3700, 1, SCREEN_WIDTH);
     y = map(p.y, 240, 3800, 1, SCREEN_HEIGHT);
     z = p.z;
@@ -59,83 +59,14 @@ void touchscreen_read(lv_indev_t * indev, lv_indev_data_t * data) {
   }
 }
 
-static void toggle_keyboard(lv_event_t * e){
-  lv_event_code_t code = lv_event_get_code(e);
-  lv_obj_t * tb = (lv_obj_t *)lv_event_get_target(e);
-  lv_obj_t * kb = (lv_obj_t *)lv_event_get_user_data(e);
-
-  if(code == LV_EVENT_FOCUSED) {
-    lv_obj_remove_flag(kb, LV_OBJ_FLAG_HIDDEN);
-    lv_keyboard_set_textarea(kb,tb);
+// UI Callback for sending message
+void on_ui_send(const char* text) {
+  send_get(String(text));
+  if (resp_text.length() > 0) {
+    ui_add_message_bot(resp_text.c_str());
+  } else {
+    ui_add_message_bot("Error: No response.");
   }
-
-  else if(code == LV_EVENT_DEFOCUSED){
-    lv_obj_add_flag(kb, LV_OBJ_FLAG_HIDDEN);
-    lv_keyboard_set_textarea(kb, NULL);
-  }
-}
-
-static void answer_request(lv_event_t * e){
-  lv_obj_t * kb = (lv_obj_t *)lv_event_get_target(e);
-  lv_obj_t * tb = (lv_obj_t *)lv_event_get_user_data(e);
-
-  lv_obj_add_flag(scr, LV_OBJ_FLAG_HIDDEN);
-  lv_obj_remove_flag(output_scr, LV_OBJ_FLAG_HIDDEN);
-
-  String qstn_text = lv_textarea_get_text(tb);
-
-  send_get(qstn_text);
-  delay(1000);
-
-  lv_textarea_set_text(output_tb, resp_text.c_str());
-}
-
-static void go_back_trigger(lv_event_t * e){
-  lv_obj_add_flag(output_scr, LV_OBJ_FLAG_HIDDEN);
-  lv_obj_remove_flag(scr, LV_OBJ_FLAG_HIDDEN);
-}
-
-void main_gui(void){
-  scr = lv_obj_create(lv_scr_act());
-  lv_obj_set_size(scr, SCREEN_WIDTH, SCREEN_HEIGHT);
-  lv_obj_align(scr, LV_ALIGN_CENTER, 0, 0);
-
-  output_scr = lv_obj_create(lv_scr_act());
-  lv_obj_set_size(output_scr, SCREEN_WIDTH, SCREEN_HEIGHT);
-  lv_obj_align(output_scr, LV_ALIGN_CENTER, 0, 0);
-  lv_obj_add_flag(output_scr, LV_OBJ_FLAG_HIDDEN);
-
-  lv_obj_t * kb = lv_keyboard_create(scr);
-  lv_obj_t * tb = lv_textarea_create(scr);
-  lv_obj_set_size(tb, 220, 60);
-  lv_obj_align(tb, LV_ALIGN_TOP_MID, 0, 0);
-  lv_textarea_set_placeholder_text(tb, "Message Gemini");
-  lv_obj_add_event_cb(tb, toggle_keyboard, LV_EVENT_ALL, kb);
-
-  lv_obj_align(kb, LV_ALIGN_BOTTOM_MID, 0, 0);
-  lv_obj_set_size(kb, 310, 120);
-  lv_obj_align(kb, LV_ALIGN_BOTTOM_MID, 0, 7);
-  lv_obj_add_flag(kb, LV_OBJ_FLAG_HIDDEN);
-  lv_obj_add_event_cb(kb, answer_request, LV_EVENT_READY, tb);
-
-  LV_IMAGE_DECLARE(logo);
-  lv_obj_t * logo_img = lv_image_create(scr);
-  lv_img_set_src(logo_img, &logo);
-  lv_obj_align(logo_img, LV_ALIGN_TOP_MID, 0, 50);
-  lv_obj_set_size(logo_img, 150, 60);
-
-  output_tb = lv_textarea_create(output_scr);
-  lv_obj_set_size(output_tb, SCREEN_WIDTH, 200);
-  lv_obj_align(output_tb, LV_ALIGN_TOP_MID, 0, -10);
-
-  lv_obj_t * btn_back = lv_button_create(output_scr);
-  lv_obj_set_size(btn_back, SCREEN_WIDTH, 40);
-  lv_obj_align(btn_back, LV_ALIGN_BOTTOM_MID, 0 , 0);
-  lv_obj_add_event_cb(btn_back, go_back_trigger, LV_EVENT_CLICKED, NULL);
-
-  lv_obj_t * btn_back_text = lv_label_create(btn_back);
-  lv_obj_align(btn_back_text, LV_ALIGN_CENTER, 0, 0);
-  lv_label_set_text(btn_back_text, "Go Back");
 }
 
 void setup() {
@@ -144,7 +75,7 @@ void setup() {
 
   touchscreenSPI.begin(XPT2046_CLK, XPT2046_MISO, XPT2046_MOSI, XPT2046_CS);
   touchscreen.begin(touchscreenSPI);
-  touchscreen.setRotation(3);
+  touchscreen.setRotation(0); // Portrait
 
   lv_display_t * disp;
   disp = lv_tft_espi_create(SCREEN_WIDTH, SCREEN_HEIGHT, draw_buf, sizeof(draw_buf));
@@ -158,11 +89,15 @@ void setup() {
   WiFi.disconnect();
 
   WiFi.begin(ssid, password);
+  // Ideally, we should show a loading screen or allow UI to init first.
+  // For now, blocking wait is fine as per original code.
   while (WiFi.status() != WL_CONNECTED) {
-    delay(1);
+    delay(10);
   }
 
-  main_gui();
+  // Initialize New UI
+  ui_init();
+  ui_set_send_cb(on_ui_send);
 }
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -206,11 +141,11 @@ void send_get(String qinput){
 
       resp_text = Answer;
     } else {
-      // error status
+      resp_text = "Error: " + String(httpCode);
     }
     https.end();
   } else {
-    //error status
+    resp_text = "Error: HTTPS init failed";
   }
   res = "";
 }
